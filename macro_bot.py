@@ -1,5 +1,5 @@
 """
-External Macro Bot v5.2 - Non-Blocking Keyboard Camera Alignment Panel
+External Macro Bot v6.1 - Parallel Hybrid Escape ROI Engine (Clean)
 =========================================================================
 วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
 """
@@ -31,7 +31,7 @@ DEBUG_MODE = "--debug" in sys.argv
 
 WINDOW_TITLE_PREFIX = "Evo"
 TEMPLATE_LV_PATH = "templates/lv_template.png"
-TEMPLATE_BATTLE_PATH = "templates/battle_ui_template.png"
+TEMPLATE_BATTLE_PATH = "templates/battle_ui_template.png" # รูปภาพปุ่มหลบหนีสีแดงเต็มปุ่ม
 
 BATTLE_MATCH_THRESHOLD = 0.80                
 
@@ -53,27 +53,30 @@ MAX_ASPECT_RATIO = 3.8
 BLUE_SHIRT_LOWER = np.array([90, 60, 50])    
 BLUE_SHIRT_UPPER = np.array([130, 255, 255]) 
 
-# --- ปรับแต่งกรอบสีชมพูคุมตัวผู้เล่น ---
-
+# --- พิกัดขนาดกรอบสีชมพูคุมตัวผู้เล่นตามสูตรฟิตล่าสุดของคุณ ---
 PLAYER_BOX_W = 55                         
+PLAYER_BOX_H = 65                           
+PLAYER_BOX_Y_OFFSET = 27             
 
-PLAYER_BOX_H = 60                           
+# --- ระบบจำกัดขอบเขตสแกนปุ่มหนีด้านล่าง (Strict Escape ROI) ---
+ESCAPE_ROI_X = 265                           
+ESCAPE_ROI_Y = 400                        
+ESCAPE_ROI_W = 40                            
+ESCAPE_ROI_H = 40                            
 
-PLAYER_BOX_Y_OFFSET = 40               
+# [📍 POINT TO ADJUST] คุณสามารถปรับเกณฑ์คะแนนรูปภาพ และจำนวนพิกเซลสีแดงตรงนี้ได้เลยครับ:
+ESCAPE_MATCH_THRESHOLD = 0.20                # ปรับลดลงเหลือ 0.20 เพื่อให้ผ่านด่านถ้ำมืดได้ตามภาพดีบัคจริง
+ESCAPE_MIN_RED_PIXELS = 40                   # จำนวนจุดพิกเซลสีแดงขั้นต่ำที่ต้องสแกนเจอในกล่อง
 
-
+# --- ความแรงการก้มมุมกล้องหลังสู้เสร็จ (เมาส์ซ้ายลากลง) ---
+POST_BATTLE_MOUSE_DRAG_DY = 40               
 
 # --- ขอบเขตพื้นที่ห้ามดักจับอื่น ๆ ---
-
 TOP_UI_EXCLUDE_RATIO = 0.25                  
-
 PET_UI_IGNORE_X = 150                        
 
-
-
 # --- Vertical Crosshair Corridor (เป้าเล็งแนวตั้ง) ---
-
-FRONT_CORRIDOR_HALF_W = 30                              
+FRONT_CORRIDOR_HALF_W = 30       
 
 # --- Stage B: เกณฑ์ความแม่นยำเพื่อคัดกรองอักษร Lv. ---
 SUB_MATCH_THRESHOLD = 0.48                   
@@ -87,12 +90,11 @@ CHARGE_HOLD_SECONDS = 0.8
 
 VK_RIGHT_ARROW = 0x27
 VK_O = 0x4F                                  
-VK_I = 0x49                                  # คีย์ลัดปุ่ม I สำหรับซูมเข้ากล้องใน Roblox
 MOVE_KEYS = {"W": 0x57, "A": 0x41, "S": 0x53, "D": 0x44}
 VK_SPACE = win32con.VK_SPACE
 VK_CTRL = 0x11
 
-TARGET_MACHINES = ["EvoMain", "Evo1", "Evo2", "Evo3", "Evo4", "Evo5"]
+TARGET_MACHINES = ["Evomain", "Evo1", "Evo2", "Evo3", "Evo4", "Evo5"]
 gui_log_queue = queue.Queue()
 
 def log_to_panel(msg: str):
@@ -101,7 +103,7 @@ def log_to_panel(msg: str):
 
 
 # ============================================================================
-# DATA TYPES & BACKGROUND INPUT (CLEANED FROM DEAD L-DRAG MOTOR)
+# DATA TYPES & BACKGROUND INPUT
 # ============================================================================
 
 @dataclass
@@ -147,6 +149,21 @@ class BackgroundInput:
         time.sleep(hold_seconds)
         for vk in vk_codes: self.key_up(vk)
 
+    def drag_mouse_vertical(self, start_x: int, start_y: int, dy: int):
+        lparam_start = win32api.MAKELONG(start_x, start_y)
+        win32api.PostMessage(self.hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam_start)
+        time.sleep(0.02)
+        
+        steps = 5
+        for i in range(1, steps + 1):
+            curr_y = start_y + int(dy * (i / steps))
+            lparam_move = win32api.MAKELONG(start_x, curr_y)
+            win32api.PostMessage(self.hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, lparam_move)
+            time.sleep(0.01)
+            
+        lparam_end = win32api.MAKELONG(start_x, start_y + dy)
+        win32api.PostMessage(self.hwnd, win32con.WM_LBUTTONUP, 0, lparam_end)
+
     def release_all_movement(self):
         for vk in MOVE_KEYS.values(): self.key_up(vk)
         self.key_up(VK_RIGHT_ARROW)
@@ -182,8 +199,8 @@ def is_in_exclusion_zone(box: Tuple[int, int, int, int], frame_width: int, frame
 
     if not (screen_center_x - FRONT_CORRIDOR_HALF_W <= center_x <= screen_center_x + FRONT_CORRIDOR_HALF_W):
         return "OUTSIDE_CORRIDOR"
-    if x < PET_UI_IGNORE_X: return "LEFT_PET_UI"
-    if y < int(frame_height * TOP_UI_EXCLUDE_RATIO): return "TOP_MENU_UI"
+    if x < PET_UI_IGNORE_X or y < int(frame_height * TOP_UI_EXCLUDE_RATIO): 
+        return "UI_ZONE"
     
     hw = PLAYER_BOX_W // 2
     hh = PLAYER_BOX_H // 2
@@ -206,16 +223,14 @@ def check_and_align_camera_by_shirt(frame_bgr: np.ndarray, debug_frame=None) -> 
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, BLUE_SHIRT_LOWER, BLUE_SHIRT_UPPER)
 
-    # บีบพื้นที่ค้นหาให้อยู่ในกรอบปลอดภัยสีเขียวรอบตัวผู้เล่น
     roi_mask = np.zeros_like(mask)
-    x_start = max(0, screen_center_x - hw - 20)
-    x_end = min(frame_w, screen_center_x + hw + 20)
-    y_start = max(0, adjusted_center_y - hh - 30)
-    y_end = min(frame_h, adjusted_center_y + hh + 40)
+    x_start = max(0, screen_center_x - hw - 1)
+    x_end = min(frame_w, screen_center_x + hw + 1)
+    y_start = max(0, adjusted_center_y - hh - 1)
+    y_end = min(frame_h, adjusted_center_y + hh + 1)
     roi_mask[y_start:y_end, x_start:x_end] = mask[y_start:y_end, x_start:x_end]
 
     if debug_frame is not None:
-        # วาดกล่องจำกัดพิกัด ROI (สีเขียวบาง)
         cv2.rectangle(debug_frame, (x_start, y_start), (x_end, y_end), (0, 255, 0), 1)
 
     contours, _ = cv2.findContours(roi_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -234,7 +249,7 @@ def check_and_align_camera_by_shirt(frame_bgr: np.ndarray, debug_frame=None) -> 
         if area > max_area:
             max_area = area
             best_blue_y = cy
-            is_too_vertical = (h > w) # เช็คทรงกล่องแนวตั้ง (ไหล่/ back ยืดออกตอนก้มเกินไป)
+            is_too_vertical = (h > w) 
 
             if debug_frame is not None:
                 cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (255, 120, 0), 2)
@@ -244,7 +259,7 @@ def check_and_align_camera_by_shirt(frame_bgr: np.ndarray, debug_frame=None) -> 
         return 0  
 
     if is_too_vertical:
-        return -1  # ก้มหน้าเกินไป
+        return -1  
 
     top_bound = adjusted_center_y - hh
     bottom_bound = adjusted_center_y + hh
@@ -278,7 +293,57 @@ def confirm_lv_text(frame_gray: np.ndarray, box: Tuple[int, int, int, int], lv_t
     return float(result.max())
 
 
-def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_template: np.ndarray, window_title: str, update_status_cb, debug_frame=None) -> Tuple[Optional[MatchResult], int]:
+def is_in_battle(frame_bgr: np.ndarray, frame_gray: np.ndarray, battle_template: np.ndarray, debug_frame=None) -> bool:
+    """ 
+    [FIXED v6.1] ระบบคำนวณไฮบริดแบบขนาน: 
+    สแกนค่าความเหมือนของรูปทรง และค่าพิกเซลสีแดงของจริงจากชุด HSV แยกจากกัน 
+    ช่วยแก้ปัญหา 'Red:0px' โดยดึงจำนวนพิกเซลสีแดงขึ้นหน้าจอดีบัคสดทันทีแม้รูปภาพได้คะแนนต่ำ
+    """
+    if battle_template is None: return False
+    h, w = frame_gray.shape[:2]
+    
+    x0 = max(0, min(ESCAPE_ROI_X, w - 1))
+    y0 = max(0, min(ESCAPE_ROI_Y, h - 1))
+    x1 = max(0, min(ESCAPE_ROI_X + ESCAPE_ROI_W, w))
+    y1 = max(0, min(ESCAPE_ROI_Y + ESCAPE_ROI_H, h))
+    
+    crop_gray = frame_gray[y0:y1, x0:x1]
+    crop_bgr = frame_bgr[y0:y1, x0:x1]
+    
+    if crop_gray.size == 0 or crop_gray.shape[0] < battle_template.shape[0] or crop_gray.shape[1] < battle_template.shape[1]:
+        return False
+        
+    # ด่านที่ 1: ตรวจจับสแกนรูปภาพปุ่มหนี (เฉพาะในพื้นที่ ROI)
+    result = cv2.matchTemplate(crop_gray, battle_template, cv2.TM_CCOEFF_NORMED)
+    _, max_val, _, _ = cv2.minMaxLoc(result)
+    is_image_matched = max_val >= ESCAPE_MATCH_THRESHOLD
+    
+    # ด่านที่ 2: สแกนพิกเซลสีแดงอิสระ (นับค่าจริงเสมอ ไม่ถูกบล็อกโดยผลรูปภาพ)
+    hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+    lower_red1, upper_red1 = np.array([0, 70, 50]), np.array([10, 255, 255])
+    lower_red2, upper_red2 = np.array([165, 70, 50]), np.array([180, 255, 255])
+    
+    mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
+    mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
+    red_mask = mask1 + mask2
+    
+    red_pixels = int(cv2.countNonZero(red_mask))
+    is_red_matched = red_pixels >= ESCAPE_MIN_RED_PIXELS
+    
+    # สรุปผลไฮบริด: ต้องสอบผ่านเกณฑ์ทั้งสองข้อ
+    is_active = is_image_matched and is_red_matched
+                
+    if debug_frame is not None:
+        # เปลี่ยนสีกล่อง: แดง=ตรวจพบศึกสมบูรณ์, เหลือง=ผ่านเกณฑ์อย่างใดอย่างหนึ่ง, ส้ม=ไม่เจออะไรเลย
+        color = (0, 0, 255) if is_active else (0, 255, 255) if (is_image_matched or is_red_matched) else (0, 165, 255)
+        cv2.rectangle(debug_frame, (x0, y0), (x1, y1), color, 2)
+        cv2.putText(debug_frame, f"EscapeUI cf:{max_val:.2f} Red:{red_pixels}px", (x0, max(10, y0 - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1)
+                    
+    return is_active
+
+
+def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_template: np.ndarray, window_title: str, update_status_cb, debug_frame=None) -> Optional[MatchResult]:
     frame_h, frame_w = frame_gray.shape[:2]
     screen_center_x = frame_w // 2
     screen_center_y = frame_h // 2
@@ -292,14 +357,11 @@ def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_templat
         cv2.line(debug_frame, (screen_center_x + FRONT_CORRIDOR_HALF_W, 0), (screen_center_x + FRONT_CORRIDOR_HALF_W, frame_h), (255, 255, 0), 1)
         cv2.line(debug_frame, (0, int(frame_h * TOP_UI_EXCLUDE_RATIO)), (frame_w, int(frame_h * TOP_UI_EXCLUDE_RATIO)), (0, 165, 255), 1)
         
-        # วาดกล่องระบุขอบเขตสีชมพู (พิมพ์ค่าขนาดจริงแบบเต็มสเกล w x h)
         cv2.rectangle(debug_frame, (screen_center_x - hw, adjusted_center_y - hh), (screen_center_x + hw, adjusted_center_y + hh), (255, 0, 255), 2)
         cv2.putText(debug_frame, f"PLAYER_BOX ({PLAYER_BOX_W}x{PLAYER_BOX_H})", (screen_center_x - hw, adjusted_center_y - hh - 5), 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 0, 255), 1)
 
     candidates = find_text_candidates(frame_bgr)
-    camera_deviation = check_and_align_camera_by_shirt(frame_bgr, debug_frame=debug_frame)
-
     best_match: Optional[MatchResult] = None
     highest_conf_seen = 0.0
 
@@ -312,7 +374,6 @@ def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_templat
         if x < PET_UI_IGNORE_X or y < int(frame_h * TOP_UI_EXCLUDE_RATIO): continue
         
         center_x, center_y = x + w // 2, y + h // 2
-        # ล็อกหลบเศษกล่องข้อความแปลกปลอมที่วิ่งเข้ามาทับในพื้นที่กล่องสีชมพู
         if (screen_center_x - hw <= center_x <= screen_center_x + hw) and (adjusted_center_y - hh <= center_y <= adjusted_center_y + hh):
             continue
 
@@ -331,20 +392,12 @@ def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_templat
         if best_match is None or confidence > best_match.confidence:
             best_match = MatchResult(found=True, center_x=center_x, center_y=center_y, confidence=confidence)
 
-    if camera_deviation != 0:
-        update_status_cb("🎥 ปรับมุมมองกล้องอัตโนมัติ...")
-    elif best_match is not None:
+    if best_match is not None:
         update_status_cb(f"🎯 ล็อกเป้า (cf:{best_match.confidence:.2f})")
     else:
         update_status_cb(f"🔍 สแกนหา (max:{highest_conf_seen:.2f})")
 
-    return best_match, camera_deviation
-
-
-def is_in_battle(frame_gray: np.ndarray, battle_template: np.ndarray) -> bool:
-    if battle_template is None: return False
-    result = cv2.matchTemplate(frame_gray, battle_template, cv2.TM_CCOEFF_NORMED)
-    return float(result.max()) >= BATTLE_MATCH_THRESHOLD
+    return best_match
 
 
 # ============================================================================
@@ -393,42 +446,37 @@ class MacroInstance:
                 time.sleep(0.5)
                 continue
 
+            debug_frame = frame_bgr.copy() if DEBUG_MODE else None
             frame_gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+            height, width = frame_gray.shape[:2]
             
-            if is_in_battle(frame_gray, self.battle_template):
+            if is_in_battle(frame_bgr, frame_gray, self.battle_template, debug_frame=debug_frame):
                 if self.state != self.STATE_BATTLE:
-                    log_to_panel(f"[{self.nick_name}] ⚔️ เข้าสู่ฉากต่อสู้")
+                    log_to_panel(f"[{self.nick_name}] ⚔️ ตรวจพบปุ่มหลบหนี -> เข้าสู่โหมดต่อสู้/จับมอนสเตอร์")
                     self.input.release_all_movement()
                     self.state = self.STATE_BATTLE
-                self.update_status_cb("⚔️ กำลังต่อสู้")
+                self.update_status_cb("⚔️ กำลังต่อสู้/จับมอน")
                 time.sleep(LOOP_DELAY)
-                if DEBUG_MODE:
-                    cv2.imshow(f"Visual Debug - {self.nick_name}", frame_bgr)
+                if DEBUG_MODE and debug_frame is not None:
+                    cv2.imshow(f"Visual Debug - {self.nick_name}", debug_frame)
                     cv2.waitKey(1)
                 continue
             else:
                 if self.state != self.STATE_OVERWORLD:
-                    log_to_panel(f"[{self.nick_name}] 🗺️ จบการต่อสู้ -> เริ่มเปิดเป้าค้นหา")
+                    log_to_panel(f"[{self.nick_name}] 🗺️ ปุ่มหลบหนีหายไป (จบการต่อสู้) -> ดีเลย์รอ 2 วินาที...")
                     self.state = self.STATE_OVERWORLD
+                    time.sleep(2.0)
+                    
+                    log_to_panel(f"[{self.nick_name}] 🎥 เริ่มดำเนินการใช้เมาส์ซ้ายลากลงเพื่อก้มหน้าจอ...")
+                    cx, cy = width // 2, height // 2
+                    self.input.drag_mouse_vertical(cx, cy - 40, POST_BATTLE_MOUSE_DRAG_DY)
+                    time.sleep(0.05)
 
-            debug_frame = frame_bgr.copy() if DEBUG_MODE else None
-
-            target, camera_deviation = find_locked_target(frame_bgr, frame_gray, self.lv_template, self.nick_name, self.update_status_cb, debug_frame=debug_frame)
+            target = find_locked_target(frame_bgr, frame_gray, self.lv_template, self.nick_name, self.update_status_cb, debug_frame=debug_frame)
 
             if DEBUG_MODE and debug_frame is not None:
                 cv2.imshow(f"Visual Debug - {self.nick_name}", debug_frame)
                 cv2.waitKey(1)
-
-            # --- [⚡ NEW NON-BLOCKING MOTOR] คุมกล้องผ่านคีย์บอร์ดลัด รันต่อเนื่องไม่ดึงลูปค้าง ---
-            if camera_deviation != 0:
-                if camera_deviation == -1:
-                    log_to_panel(f"[{self.nick_name}] 🎥 มุมกล้องต่ำ/ก้มเกินไป -> สั่งกดคีย์ลัดดึงมุมกล้องกลับขึ้นที่สูง")
-                    # ส่งคีย์ลัดซูมออกมาตรฐาน (O) รัว ๆ เพื่อดีดกล้องขึ้นมุมมองเฉลียงกว้างเบื้องหลัง
-                    for _ in range(4): self.input.tap_key(VK_O, hold_seconds=0.02)
-                elif camera_deviation == 1:
-                    log_to_panel(f"[{self.nick_name}] 🎥 มุมกล้องลอยสูงเกินไป -> สั่งกดคีย์ลัดดึงมุมกล้องต่ำลง")
-                    # ส่งคีย์ลัดซูมเข้ามาตรฐาน (I) เพื่อปรับสเกลกลับเข้าที่
-                    for _ in range(2): self.input.tap_key(VK_I, hold_seconds=0.02)
 
             if target is not None:
                 self.input.hold_keys([MOVE_KEYS["W"]], hold_seconds=CHARGE_HOLD_SECONDS)
@@ -472,7 +520,7 @@ def find_mumu_target(nick_name: str) -> Optional[Tuple[int, int, str]]:
 class ControlPanelApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Roblox Auto Macro Bot v5.2 (Blue Shirt Tracking)")
+        self.root.title("Roblox Auto Macro Bot v6.1 (Strict Escape ROI)")
         self.root.geometry("680x600")
         self.root.resizable(False, False)
 
@@ -526,7 +574,7 @@ class ControlPanelApp:
         if DEBUG_MODE:
             log_to_panel("--- [MODE] เปิดใช้งานระบบโหมดดีบักภาพเคลื่อนไหวสด (Live Visual Debug) ---")
         else:
-            log_to_panel("--- แผงควบคุมเวอร์ชัน v5.2 (ล้างบัคเมาส์ค้างเรียบร้อย) พร้อมใช้งาน ---")
+            log_to_panel("--- แผงควบคุมเวอร์ชัน v6.1 (สแกนสีปุ่มหนีอิสระ) พร้อมใช้งาน ---")
 
     def _toggle_single_bot(self, name: str):
         if name in self.active_bots:
@@ -539,6 +587,8 @@ class ControlPanelApp:
                 self.status_labels[name].configure(text="❌ หาหน้าต่างไม่เจอ")
                 return
             p_hwnd, i_hwnd, full_title = res
+            log_to_panel(f"[{name}] เชื่อมต่อหน้าต่างสำเร็จ (Parent:{p_hwnd} | Child:{i_hwnd})")
+
             bot = MacroInstance(p_hwnd, i_hwnd, full_title, name, self.lv_template, self.battle_template, lambda t: self.root.after(0, lambda: self.status_labels[name].configure(text=t)))
             self.active_bots[name] = bot
             t = threading.Thread(target=bot.run, daemon=True)
@@ -558,11 +608,13 @@ class ControlPanelApp:
             self.txt_log.see(tk.END)
         self.root.after(100, self._poll_logs)
 
+
 def main():
     root = tk.Tk()
     app = ControlPanelApp(root)
     root.protocol("WM_DELETE_WINDOW", lambda: app._stop_all_active() or root.destroy())
     root.mainloop()
+
 
 if __name__ == "__main__": 
     main()
