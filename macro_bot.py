@@ -1,5 +1,5 @@
 """
-External Macro Bot v9.1 - Menu UI Block Engine & Restored Vision
+External Macro Bot v9.1.1 - Menu UI Block Engine & Restored Vision
 =========================================================================
 วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
 """
@@ -56,8 +56,8 @@ MIN_ASPECT_RATIO = 1.2
 MAX_ASPECT_RATIO = 3.8                       
 
 PLAYER_BOX_W = 55                         
-PLAYER_BOX_H = 70                           
-PLAYER_BOX_Y_OFFSET = 27             
+PLAYER_BOX_H = 80                           
+PLAYER_BOX_Y_OFFSET = 30             
 
 # --- ระบบจำกัดขอบเขตสแกนปุ่มหนีด้านล่าง ---
 ESCAPE_ROI_X = 585                           
@@ -380,9 +380,9 @@ class MacroInstance:
                 target = find_locked_target(frame_bgr, frame_gray, self.lv_template, self.update_status_cb, debug_frame=debug_frame)
                 if target is not None:
                     self.input.hold_keys([MOVE_KEYS["W"]], hold_seconds=CHARGE_HOLD_SECONDS)
-                    if time.time() - self._last_jump_time >= JUMP_INTERVAL_SECONDS:
-                        self.input.tap_key(VK_SPACE, hold_seconds=0.05)
-                        self._last_jump_time = time.time()
+                    # if time.time() - self._last_jump_time >= JUMP_INTERVAL_SECONDS:
+                    #     self.input.tap_key(VK_SPACE, hold_seconds=0.05)
+                    #     self._last_jump_time = time.time()
                 else:
                     self.input.tap_key(VK_RIGHT_ARROW, hold_seconds=LOOK_AROUND_KEY_PULSE)
 
