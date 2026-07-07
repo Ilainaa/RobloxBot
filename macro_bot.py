@@ -70,7 +70,7 @@ ESCAPE_MIN_RED_PIXELS = 100
 ESCAPE_CLICK_DELAY = 0.25
 
 POST_BATTLE_MOUSE_DRAG_DY = 40               
-TOP_UI_EXCLUDE_RATIO = 0.25                  
+TOP_UI_EXCLUDE_RATIO = 0.30                  
 PET_UI_IGNORE_X = 150                        
 FRONT_CORRIDOR_HALF_W = 30       
 
@@ -175,26 +175,24 @@ class BackgroundInput:
 # ============================================================================
 
 def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, debug_frame=None) -> tuple:
-    """ ฟังก์ชันใหม่: สแกนหาแผงเมนูใหญ่ตามพิกัดที่ปรับได้จาก CONFIG """
     if menu_template is None: return False, 0.0
     h, w = frame_gray.shape[:2]
     
-    x0 = int(w * MENU_ROI_X_START)
-    y0 = int(h * MENU_ROI_Y_START)
-    x1 = int(w * MENU_ROI_X_END)
-    y1 = int(h * MENU_ROI_Y_END)
+    # 1. กำหนดพิกัด ROI (คงเดิม)
+    x0, y0 = int(w * MENU_ROI_X_START), int(h * MENU_ROI_Y_START)
+    x1, y1 = int(w * MENU_ROI_X_END), int(h * MENU_ROI_Y_END)
     
     crop_gray = frame_gray[y0:y1, x0:x1]
-    if crop_gray.size == 0: return False, 0.0
-
-    # [FIX] ป้องกัน error กรณีที่กรอบ ROI เล็กกว่า template
-    # tmpl_h, tmpl_w = menu_template.shape[:2]
-    # if crop_gray.shape[0] < tmpl_h or crop_gray.shape[1] < tmpl_w:
-    #     return False, 0.0
-        
-    result = cv2.matchTemplate(crop_gray, menu_template, cv2.TM_CCOEFF_NORMED)
+    
+    # 2. ทำ Canny Edge ให้ทั้งภาพที่จับมาและ Template เพื่อหา "เส้นขอบ" แทนสี
+    edges_crop = cv2.Canny(crop_gray, 50, 150)
+    edges_tmpl = cv2.Canny(menu_template, 50, 150)
+    
+    # 3. เทียบความเหมือนจากเส้นขอบ
+    result = cv2.matchTemplate(edges_crop, edges_tmpl, cv2.TM_CCOEFF_NORMED)
     _, max_val, _, max_loc = cv2.minMaxLoc(result)
     
+    # 4. ดีบัค (แสดงขอบที่ตรวจจับได้)
     if debug_frame is not None:
         cv2.rectangle(debug_frame, (x0, y0), (x1, y1), (255, 100, 0), 1)
         if max_val >= MENU_MATCH_THRESHOLD:
@@ -410,6 +408,8 @@ class MacroInstance:
                     cy_click = ESCAPE_ROI_Y + ESCAPE_ROI_H // 2
                     self.input.click_mouse(self.parent_hwnd, cx_click, cy_click)
                     time.sleep(ESCAPE_CLICK_DELAY)
+
+                  
                 
                 # ถ้าไม่เจอปุ่มหลบหนี
                 else:
@@ -421,6 +421,7 @@ class MacroInstance:
                         
                         elif time.time() - escape_missing_time >= 2.0:
                             log_to_panel(f"[{self.nick_name}] 🗺️ หายไปเกิน 2 วิ -> จบศึก! ก้มหน้าจอกลับโหมดค้นหา")
+                            #for _ in range(3): ก้มลง 3 ครั้ง
                             self.input.drag_mouse_vertical(self.parent_hwnd, width // 2, height // 2 - 40, POST_BATTLE_MOUSE_DRAG_DY)
                             self.state = self.STATE_OVERWORLD
                             escape_missing_time = 0.0
