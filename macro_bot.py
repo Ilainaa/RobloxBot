@@ -1,5 +1,5 @@
 """
-External Macro Bot v9.3 - Notification & Escape Toggles Engine
+External Macro Bot v10 - Notification & Escape Toggles Engine
 =========================================================================
 วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
 """
@@ -504,11 +504,25 @@ def find_mumu_target(nick_name: str) -> Optional[Tuple[int, int, str]]:
     return parent_hwnd, input_hwnd, full_title
 
 class ControlPanelApp:
+    # --- 🌸 พาเลตสีธีมชมพูพาสเทล ---
+    COLOR_BG = "#fff0f5"          # พื้นหลังหลัก ชมพูอ่อนมาก
+    COLOR_PANEL = "#ffe4ec"       # พื้นหลังกรอบ/panel
+    COLOR_ACCENT = "#ff8fab"      # ชมพูเข้ม (ปุ่มหลัก / เน้น)
+    COLOR_ACCENT_DARK = "#e26d8d" # ชมพูเข้มตอน hover/active
+    COLOR_TEXT = "#5a3d47"        # น้ำตาลอมชมพู อ่านง่ายบนพื้นอ่อน
+    COLOR_TEXT_SOFT = "#8a6572"
+    COLOR_BORDER = "#ffc2d1"
+    COLOR_LOG_BG = "#3a2b30"      # log console โทนเข้มอมชมพู อ่านง่าย
+    COLOR_LOG_FG = "#ffd9e6"
+    FONT_FAMILY = "Segoe UI"
+
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Roblox Auto Macro Bot v9.3 (Notification & Escape Toggles)")
-        self.root.geometry("800x650") # ขยายหน้าต่างให้กว้างขึ้นเพื่อรองรับ Checkbox
-        
+        self.root.title("🌸 Roblox Auto Macro Bot v9.3 — Notification & Escape Toggles")
+        self.root.geometry("860x700")
+        self.root.minsize(760, 620)
+        self.root.configure(bg=self.COLOR_BG)
+
         self.lv_template = cv2.imread(TEMPLATE_LV_PATH, cv2.IMREAD_GRAYSCALE)
         self.battle_template = cv2.imread(TEMPLATE_BATTLE_PATH, cv2.IMREAD_GRAYSCALE)
         self.menu_template = cv2.imread(TEMPLATE_MENU_PATH, cv2.IMREAD_GRAYSCALE)
@@ -520,59 +534,143 @@ class ControlPanelApp:
         self.master_notify = True
         self.master_escape = True
 
+        self._setup_style()
         self._create_widgets()
         self.root.after(100, self._poll_logs)
 
+    def _setup_style(self):
+        """ 🎨 ตั้งค่าธีมสีชมพูพาสเทลให้ทั้งแอป ผ่าน ttk.Style """
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")  # theme ที่ปรับแต่งสีได้ง่ายและสวยกว่า default บน Windows
+        except tk.TclError:
+            pass
+
+        base_font = (self.FONT_FAMILY, 10)
+        bold_font = (self.FONT_FAMILY, 10, "bold")
+        title_font = (self.FONT_FAMILY, 11, "bold")
+
+        style.configure(".", background=self.COLOR_BG, foreground=self.COLOR_TEXT, font=base_font)
+
+        # --- LabelFrame (การ์ดแต่ละส่วน) ---
+        style.configure("Pink.TLabelframe", background=self.COLOR_PANEL, borderwidth=2, relief="groove")
+        style.configure("Pink.TLabelframe.Label", background=self.COLOR_PANEL, foreground=self.COLOR_ACCENT_DARK, font=title_font)
+
+        # --- Frame ทั่วไปที่วางอยู่ในการ์ด ---
+        style.configure("Pink.TFrame", background=self.COLOR_PANEL)
+        style.configure("PinkRow.TFrame", background=self.COLOR_PANEL)
+
+        # --- Label ---
+        style.configure("Pink.TLabel", background=self.COLOR_PANEL, foreground=self.COLOR_TEXT, font=base_font)
+        style.configure("PinkStatus.TLabel", background=self.COLOR_PANEL, foreground=self.COLOR_TEXT_SOFT, font=base_font)
+        style.configure("PinkName.TLabel", background=self.COLOR_PANEL, foreground=self.COLOR_TEXT, font=bold_font)
+
+        # --- ปุ่มหลัก (สีชมพูเข้ม พื้นหลังไล่โทน) ---
+        style.configure(
+            "Pink.TButton",
+            background=self.COLOR_ACCENT,
+            foreground="white",
+            font=bold_font,
+            borderwidth=0,
+            focusthickness=0,
+            padding=(10, 6),
+        )
+        style.map(
+            "Pink.TButton",
+            background=[("active", self.COLOR_ACCENT_DARK), ("pressed", self.COLOR_ACCENT_DARK)],
+            foreground=[("disabled", "#f5d0da")],
+        )
+
+        # --- ปุ่มรอง (โครงร่างชมพู พื้นอ่อน) ---
+        style.configure(
+            "PinkOutline.TButton",
+            background=self.COLOR_PANEL,
+            foreground=self.COLOR_ACCENT_DARK,
+            font=bold_font,
+            borderwidth=1,
+            relief="solid",
+            padding=(8, 5),
+        )
+        style.map(
+            "PinkOutline.TButton",
+            background=[("active", self.COLOR_BORDER)],
+        )
+
+        # --- Checkbutton ---
+        style.configure(
+            "Pink.TCheckbutton",
+            background=self.COLOR_PANEL,
+            foreground=self.COLOR_TEXT,
+            font=base_font,
+        )
+        style.map("Pink.TCheckbutton", background=[("active", self.COLOR_PANEL)])
+
+        # --- Separator ---
+        style.configure("Pink.TSeparator", background=self.COLOR_BORDER)
+
     def _create_widgets(self):
         # --- Master Control ---
-        top_frame = ttk.LabelFrame(self.root, text=" Master Control ", padding=12)
-        top_frame.pack(fill="x", padx=15, pady=10, side="top")
-        ttk.Button(top_frame, text="▶ START ALL", command=self._start_all_selected).pack(side="left", padx=5)
-        ttk.Button(top_frame, text="🛑 STOP ALL", command=self._stop_all_active).pack(side="left", padx=5)
-        
-        ttk.Separator(top_frame, orient="vertical").pack(side="left", padx=10, fill="y")
-        
-        ttk.Button(top_frame, text="🔔 เปิด/ปิด แจ้งเตือน (All)", command=self._toggle_all_notify).pack(side="left", padx=5)
-        ttk.Button(top_frame, text="🏃 เปิด/ปิด กดหนี (All)", command=self._toggle_all_escape).pack(side="left", padx=5)
+        top_frame = ttk.LabelFrame(self.root, text="  🌸 Master Control  ", padding=14, style="Pink.TLabelframe")
+        top_frame.pack(fill="x", padx=16, pady=(14, 8), side="top")
+
+        ttk.Button(top_frame, text="▶  START ALL", style="Pink.TButton", command=self._start_all_selected).pack(side="left", padx=5)
+        ttk.Button(top_frame, text="🛑  STOP ALL", style="Pink.TButton", command=self._stop_all_active).pack(side="left", padx=5)
+
+        ttk.Separator(top_frame, orient="vertical", style="Pink.TSeparator").pack(side="left", padx=14, fill="y")
+
+        ttk.Button(top_frame, text="🔔 แจ้งเตือน (All)", style="PinkOutline.TButton", command=self._toggle_all_notify).pack(side="left", padx=5)
+        ttk.Button(top_frame, text="🏃 กดหนี (All)", style="PinkOutline.TButton", command=self._toggle_all_escape).pack(side="left", padx=5)
 
         # --- Instance List ---
-        list_frame = ttk.LabelFrame(self.root, text=" Emulator Instances ", padding=10)
-        list_frame.pack(fill="both", expand=True, padx=15, pady=10)
+        list_frame = ttk.LabelFrame(self.root, text="  🖥️ Emulator Instances  ", padding=12, style="Pink.TLabelframe")
+        list_frame.pack(fill="both", expand=True, padx=16, pady=8)
 
         self.check_vars, self.status_labels, self.action_buttons = {}, {}, {}
 
-        for name in TARGET_MACHINES:
-            row = ttk.Frame(list_frame, padding=4)
-            row.pack(fill="x", pady=2)
-            
+        for i, name in enumerate(TARGET_MACHINES):
+            # การ์ดย่อยของแต่ละจอ ให้ดูเป็นแถบแยกสวยงามขึ้น
+            card = tk.Frame(list_frame, bg=self.COLOR_PANEL, highlightbackground=self.COLOR_BORDER, highlightthickness=1, bd=0)
+            card.pack(fill="x", pady=4, padx=2)
+
+            row = ttk.Frame(card, padding=8, style="PinkRow.TFrame")
+            row.pack(fill="x")
+
             # 1. เช็คบ็อกซ์เลือกจอ (ใช้เปิดพร้อมกัน)
             v = tk.BooleanVar(value=True)
             self.check_vars[name] = v
-            ttk.Checkbutton(row, variable=v).pack(side="left", padx=5)
-            ttk.Label(row, text=f"{name} :", width=10).pack(side="left")
-            
+            ttk.Checkbutton(row, variable=v, style="Pink.TCheckbutton").pack(side="left", padx=(2, 8))
+            ttk.Label(row, text=f"{name}", width=9, style="PinkName.TLabel").pack(side="left")
+
             # 2. ป้ายสถานะ
-            lbl_status = ttk.Label(row, text="Offline", width=22)
+            lbl_status = ttk.Label(row, text="⚪ Offline", width=22, style="PinkStatus.TLabel")
             lbl_status.pack(side="left", padx=10)
             self.status_labels[name] = lbl_status
-            
-            # [📍 เพิ่ม Checkbox ฟังก์ชันใหม่รายจอ]
+
+            # [📍 Checkbox ฟังก์ชันใหม่รายจอ]
             var_notify = tk.BooleanVar(value=True)
             self.notify_vars[name] = var_notify
-            ttk.Checkbutton(row, text="🔔 แจ้งเตือน", variable=var_notify, command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
+            ttk.Checkbutton(row, text="🔔 แจ้งเตือน", variable=var_notify, style="Pink.TCheckbutton",
+                             command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
 
             var_escape = tk.BooleanVar(value=True)
             self.escape_vars[name] = var_escape
-            ttk.Checkbutton(row, text="🏃 กดหนี", variable=var_escape, command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
-            
+            ttk.Checkbutton(row, text="🏃 กดหนี", variable=var_escape, style="Pink.TCheckbutton",
+                             command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
+
             # 3. ปุ่ม Start/Stop ควบคุมด้าย (Thread)
-            btn_start = ttk.Button(row, text="START", width=8, command=lambda n=name: self._toggle_single_bot(n))
-            btn_start.pack(side="right", padx=5)
+            btn_start = ttk.Button(row, text="START", width=8, style="Pink.TButton", command=lambda n=name: self._toggle_single_bot(n))
+            btn_start.pack(side="right", padx=4)
             self.action_buttons[name] = btn_start
 
-        log_frame = ttk.LabelFrame(self.root, text=" Console Log ", padding=5)
-        log_frame.pack(fill="x", padx=15, pady=10, side="bottom")
-        self.txt_log = scrolledtext.ScrolledText(log_frame, height=10, bg="#1e1e1e", fg="#d4d4d4")
+        log_frame = ttk.LabelFrame(self.root, text="  📜 Console Log  ", padding=8, style="Pink.TLabelframe")
+        log_frame.pack(fill="x", padx=16, pady=(8, 14), side="bottom")
+        self.txt_log = scrolledtext.ScrolledText(
+            log_frame, height=10,
+            bg=self.COLOR_LOG_BG, fg=self.COLOR_LOG_FG,
+            insertbackground=self.COLOR_LOG_FG,
+            font=(self.FONT_FAMILY, 9),
+            borderwidth=0, relief="flat",
+        )
         self.txt_log.pack(fill="x", expand=True)
 
     def _update_bot_flags(self, name):
