@@ -402,11 +402,11 @@ class MacroInstance:
                 # [📍 ระบบจับเวลาแจ้งเตือน]
                 if overworld_start_time == 0.0:
                     overworld_start_time = time.time()
-                elif time.time() - overworld_start_time > 10.0 and self.enable_notification and not notified_this_session:
+                elif time.time() - overworld_start_time > 15.0 and self.enable_notification and not notified_this_session:
                     idx = get_evo_index(self.nick_name)
                     msg = f"จอที่ {idx} ({self.nick_name}) เกิดปัญหาขึ้น"
                     send_windows_notification("Evo Macro Alert", msg)
-                    log_to_panel(f"🔔 [{self.nick_name}] ส่งแจ้งเตือนปัญหาหาเกิน 10 วินาที")
+                    log_to_panel(f"🔔 [{self.nick_name}] ส่งแจ้งเตือนปัญหาหาเกิน 15 วินาที")
                     notified_this_session = True
 
                 if not menu_active:
@@ -423,8 +423,8 @@ class MacroInstance:
                 if target is not None:
                     self.input.hold_keys([MOVE_KEYS["W"]], hold_seconds=CHARGE_HOLD_SECONDS)
                     if time.time() - self._last_jump_time >= JUMP_INTERVAL_SECONDS:
-                        self.input.tap_key(VK_SPACE, hold_seconds=0.05)
-                        self._last_jump_time = time.time()
+                        # self.input.tap_key(VK_SPACE, hold_seconds=0.05) # ปิดการกระโดด
+                        self._last_jump_time = time.time() # ยังคงอัปเดตเวลาเพื่อป้องกันการคำนวณที่ผิดพลาด
                 else:
                     self.input.tap_key(VK_RIGHT_ARROW, hold_seconds=LOOK_AROUND_KEY_PULSE)
 
