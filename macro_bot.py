@@ -1,5 +1,5 @@
 """
-External Macro Bot v9.1.1 - Menu UI Block Engine & Restored Vision
+External Macro Bot v9.3 - Notification & Escape Toggles Engine
 =========================================================================
 วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
 """
@@ -22,6 +22,14 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter import scrolledtext
 
+# --- นำเข้าโมดูลสำหรับแจ้งเตือน Windows ---
+try:
+    from plyer import notification
+    PLYER_AVAILABLE = True
+except ImportError:
+    PLYER_AVAILABLE = False
+    print("⚠ ไม่พบ 'plyer' (ไม่สามารถส่งแจ้งเตือนแบบ Pop-up ได้) กรุณาพิมพ์: pip install plyer")
+
 # ============================================================================
 # CONFIGURATION & ARGUMENT DETECTION
 # ============================================================================
@@ -31,20 +39,18 @@ DEBUG_MODE = "--debug" in sys.argv
 WINDOW_TITLE_PREFIX = "Evo"
 TEMPLATE_LV_PATH = "templates/lv_template.png"
 TEMPLATE_BATTLE_PATH = "templates/battle_ui_template.png" 
-TEMPLATE_MENU_PATH = "templates/menu_ui_template.png"     # เปลี่ยนมาใช้รูปแผงเมนูใหญ่
+TEMPLATE_MENU_PATH = "templates/menu_ui_template.png"     
 
 BATTLE_MATCH_THRESHOLD = 0.80                
-MENU_MATCH_THRESHOLD = 0.40                  # เกณฑ์สำหรับแผงเมนูใหญ่
+MENU_MATCH_THRESHOLD = 0.40                  
 
-# --- [📍 ปรับขนาดกรอบสีฟ้า (Menu ROI) สำหรับสแกนเมนูขวาบนตรงนี้ครับ] ---
-# ค่าเป็นเปอร์เซ็นต์ของหน้าจอ (0.0 = ขอบซ้าย/บน, 1.0 = ขอบขวา/ล่าง)
-MENU_ROI_X_START = 0.70  # จุดเริ่มต้นแกน X (เริ่มที่ 50% ของความกว้างจอ = กลางจอ) /
-MENU_ROI_X_END = 0.99     # จุดสิ้นสุดแกน X (1.0 = ขวาสุด) /
-MENU_ROI_Y_START = 0.17   # จุดเริ่มต้นแกน Y (0.0 = บนสุด) /
-MENU_ROI_Y_END = 0.40    # จุดสิ้นสุดแกน Y (50% ของความสูงจอ = ครึ่งบน)
+# --- ปรับขนาดกรอบสีฟ้า (Menu ROI) สำหรับสแกนเมนูขวาบน ---
+MENU_ROI_X_START = 0.70  
+MENU_ROI_X_END = 0.99     
+MENU_ROI_Y_START = 0.17   
+MENU_ROI_Y_END = 0.40    
 
 # --- Stage A: ระบบคัดกรองกล่องข้อความสีขาว (หามอนสเตอร์) ---
-# [📍 FIXED] ขยายช่วงรับสีขาวให้กว้างขึ้น เพื่อไม่ให้ตาบอดในด่านลาวา
 WHITE_LOWER = np.array([180, 180, 180])      
 WHITE_UPPER = np.array([255, 255, 255])      
 
@@ -74,7 +80,7 @@ TOP_UI_EXCLUDE_RATIO = 0.30
 PET_UI_IGNORE_X = 150                        
 FRONT_CORRIDOR_HALF_W = 30       
 
-SUB_MATCH_THRESHOLD = 0.40  # ปรับลดลงให้ล็อกเป้าง่ายขึ้น                 
+SUB_MATCH_THRESHOLD = 0.40  
 SUB_CROP_PADDING = 6
 
 LOOP_DELAY = 0.1
@@ -94,6 +100,30 @@ gui_log_queue = queue.Queue()
 def log_to_panel(msg: str):
     gui_log_queue.put(msg)
     print(msg)
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def get_evo_index(name: str) -> int:
+    name_lower = name.lower()
+    if name_lower == "evomain": return 0
+    if name_lower.startswith("evo"):
+        try: return int(name_lower[3:])
+        except ValueError: return -1
+    return -1
+
+def send_windows_notification(title: str, message: str):
+    """ ส่งแจ้งเตือนไปยัง Windows """
+    if PLYER_AVAILABLE:
+        threading.Thread(target=lambda: notification.notify(
+            title=title,
+            message=message,
+            app_name="Evo Macro Bot",
+            timeout=5
+        ), daemon=True).start()
+    else:
+        log_to_panel(f"🔔 [Plyer ไม่ได้ติดตั้ง] {title} - {message}")
 
 # ============================================================================
 # DATA TYPES & BACKGROUND INPUT
@@ -177,22 +207,16 @@ class BackgroundInput:
 def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, debug_frame=None) -> tuple:
     if menu_template is None: return False, 0.0
     h, w = frame_gray.shape[:2]
-    
-    # 1. กำหนดพิกัด ROI (คงเดิม)
-    x0, y0 = int(w * MENU_ROI_X_START), int(h * MENU_ROI_Y_START)
-    x1, y1 = int(w * MENU_ROI_X_END), int(h * MENU_ROI_Y_END)
-    
+    x0 = int(w * MENU_ROI_X_START)
+    y0 = int(h * MENU_ROI_Y_START)
+    x1 = int(w * MENU_ROI_X_END)
+    y1 = int(h * MENU_ROI_Y_END)
     crop_gray = frame_gray[y0:y1, x0:x1]
-    
-    # 2. ทำ Canny Edge ให้ทั้งภาพที่จับมาและ Template เพื่อหา "เส้นขอบ" แทนสี
-    edges_crop = cv2.Canny(crop_gray, 50, 150)
-    edges_tmpl = cv2.Canny(menu_template, 50, 150)
-    
-    # 3. เทียบความเหมือนจากเส้นขอบ
-    result = cv2.matchTemplate(edges_crop, edges_tmpl, cv2.TM_CCOEFF_NORMED)
+    if crop_gray.size == 0: return False, 0.0
+        
+    result = cv2.matchTemplate(crop_gray, menu_template, cv2.TM_CCOEFF_NORMED)
     _, max_val, _, max_loc = cv2.minMaxLoc(result)
     
-    # 4. ดีบัค (แสดงขอบที่ตรวจจับได้)
     if debug_frame is not None:
         cv2.rectangle(debug_frame, (x0, y0), (x1, y1), (255, 100, 0), 1)
         if max_val >= MENU_MATCH_THRESHOLD:
@@ -328,6 +352,10 @@ class MacroInstance:
         self.running = True
         self._last_jump_time = 0.0
         self._sct = mss.MSS()
+        
+        # [📍 เพิ่มตัวแปรสำหรับรับคำสั่งจาก UI]
+        self.enable_notification = True
+        self.enable_auto_escape = True
 
     def capture_frame(self) -> Optional[np.ndarray]:
         try:
@@ -343,9 +371,12 @@ class MacroInstance:
         log_to_panel(f"[{self.nick_name}] เริ่มทำงานเบื้องหลัง...")
         self.input.key_up(VK_CTRL)
         
-        # ตัวแปรควบคุมสถานะ
         escape_missing_time = 0.0
-        has_seen_escape_button = False  # [📍 NEW] ตัวแปรเช็คว่าเคยเจอปุ่มหนีหรือยัง
+        has_seen_escape_button = False  
+        
+        # ตัวแปรจับเวลาสำหรับระบบ Notification
+        overworld_start_time = 0.0
+        notified_this_session = False
 
         while self.running:
             frame_bgr = self.capture_frame()
@@ -367,20 +398,33 @@ class MacroInstance:
             # 🌲 STATE: OVERWORLD (โหมดหา Monster)
             # ====================================================
             if self.state == self.STATE_OVERWORLD:
+                
+                # [📍 ระบบจับเวลาแจ้งเตือน]
+                if overworld_start_time == 0.0:
+                    overworld_start_time = time.time()
+                elif time.time() - overworld_start_time > 10.0 and self.enable_notification and not notified_this_session:
+                    idx = get_evo_index(self.nick_name)
+                    msg = f"จอที่ {idx} ({self.nick_name}) เกิดปัญหาขึ้น"
+                    send_windows_notification("Evo Macro Alert", msg)
+                    log_to_panel(f"🔔 [{self.nick_name}] ส่งแจ้งเตือนปัญหาหาเกิน 10 วินาที")
+                    notified_this_session = True
+
                 if not menu_active:
-                    log_to_panel(f"[{self.nick_name}] ⚔️ แผงเมนูหายไป -> เข้าสู่โหมดต่อสู้ (STATE_BATTLE)")
+                    log_to_panel(f"[{self.nick_name}] ⚔️ แผงเมนูหายไป -> เข้าสู่โหมดต่อสู้")
                     self.input.release_all_movement()
                     self.state = self.STATE_BATTLE
                     escape_missing_time = 0.0 
-                    has_seen_escape_button = False  # รีเซ็ตใหม่ทุกครั้งที่เริ่มสู้
+                    has_seen_escape_button = False  
+                    overworld_start_time = 0.0
+                    notified_this_session = False
                     continue
 
                 target = find_locked_target(frame_bgr, frame_gray, self.lv_template, self.update_status_cb, debug_frame=debug_frame)
                 if target is not None:
                     self.input.hold_keys([MOVE_KEYS["W"]], hold_seconds=CHARGE_HOLD_SECONDS)
-                    # if time.time() - self._last_jump_time >= JUMP_INTERVAL_SECONDS:
-                    #     self.input.tap_key(VK_SPACE, hold_seconds=0.05)
-                    #     self._last_jump_time = time.time()
+                    if time.time() - self._last_jump_time >= JUMP_INTERVAL_SECONDS:
+                        self.input.tap_key(VK_SPACE, hold_seconds=0.05)
+                        self._last_jump_time = time.time()
                 else:
                     self.input.tap_key(VK_RIGHT_ARROW, hold_seconds=LOOK_AROUND_KEY_PULSE)
 
@@ -388,49 +432,43 @@ class MacroInstance:
             # ⚔️ STATE: BATTLE (โหมดต่อสู้ / กดปุ่มหนี)
             # ====================================================
             elif self.state == self.STATE_BATTLE:
-                self.update_status_cb("⚔️ โหมดต่อสู้/หลบหนี")
+                self.update_status_cb("⚔️ โหมดต่อสู้")
                 
-                # [📍 FIXED] ถ้าแผงเมนูกลับมาแล้ว แสดงว่าสู้เสร็จชัวร์ๆ (กันเหนียว)
                 if menu_active:
-                    log_to_panel(f"[{self.nick_name}] 🗺️ แผงเมนูกลับมาแล้ว -> จบศึก! ก้มหน้าจอกลับโหมดค้นหา")
+                    log_to_panel(f"[{self.nick_name}] 🗺️ แผงเมนูกลับมาแล้ว -> จบศึก! ก้มหน้าจอ")
                     self.input.drag_mouse_vertical(self.parent_hwnd, width // 2, height // 2 - 40, POST_BATTLE_MOUSE_DRAG_DY)
                     self.state = self.STATE_OVERWORLD
+                    overworld_start_time = 0.0
+                    notified_this_session = False
                     continue
 
                 escape_active = check_escape_button(frame_bgr, frame_gray, self.battle_template, debug_frame=debug_frame)
 
-                # ถ้าเจอปุ่มหลบหนีให้กด และจำไว้ว่า "เข้าหน้าจับมอนแล้วนะ"
                 if escape_active:
-                    has_seen_escape_button = True  # บันทึกว่าเคยเจอปุ่มหลบหนีแล้ว
+                    has_seen_escape_button = True  
                     escape_missing_time = 0.0
                     
-                    cx_click = ESCAPE_ROI_X + ESCAPE_ROI_W // 2
-                    cy_click = ESCAPE_ROI_Y + ESCAPE_ROI_H // 2
-                    self.input.click_mouse(self.parent_hwnd, cx_click, cy_click)
-                    time.sleep(ESCAPE_CLICK_DELAY)
-
-                  
-                
-                # ถ้าไม่เจอปุ่มหลบหนี
+                    # [📍 ระบบเช็คก่อนคลิกหนี]
+                    if self.enable_auto_escape:
+                        cx_click = ESCAPE_ROI_X + ESCAPE_ROI_W // 2
+                        cy_click = ESCAPE_ROI_Y + ESCAPE_ROI_H // 2
+                        self.input.click_mouse(self.parent_hwnd, cx_click, cy_click)
+                        time.sleep(ESCAPE_CLICK_DELAY)
+                    else:
+                        # ถ้าระงับการกดหนีไว้ ให้โชว์สถานะสั้นๆ แล้ววนลูปต่อเพื่อให้คนเล่นจับมอนได้
+                        self.update_status_cb("✋ เจอปุ่มแต่ปิดกดหนีไว้")
                 else:
-                    # กรณีที่ 1: ถ้า "เคยเจอ" ปุ่มหลบหนีมาแล้ว (แปลว่ากดหลบหนีสำเร็จ หรือมอนหนีไป)
                     if has_seen_escape_button:
                         if escape_missing_time == 0.0:
                             escape_missing_time = time.time()
-                            log_to_panel(f"[{self.nick_name}] ⏳ ปุ่มหลบหนีหายไป เริ่มนับถอยหลัง 2 วินาที...")
-                        
                         elif time.time() - escape_missing_time >= 2.0:
-                            log_to_panel(f"[{self.nick_name}] 🗺️ หายไปเกิน 2 วิ -> จบศึก! ก้มหน้าจอกลับโหมดค้นหา")
-                            #for _ in range(3): ก้มลง 3 ครั้ง
+                            log_to_panel(f"[{self.nick_name}] 🗺️ ปุ่มหนีหายไปเกิน 2 วิ -> จบศึก! ก้มหน้าจอ")
                             self.input.drag_mouse_vertical(self.parent_hwnd, width // 2, height // 2 - 40, POST_BATTLE_MOUSE_DRAG_DY)
                             self.state = self.STATE_OVERWORLD
                             escape_missing_time = 0.0
                             has_seen_escape_button = False
-                    
-                    # กรณีที่ 2: ถ้า "ยังไม่เคยเจอ" ปุ่มหลบหนีเลย (แสดงว่ากำลังสาดสกิลสู้กันอยู่ใน Phase 1)
-                    else:
-                        # ไม่ต้องทำอะไร ปล่อยให้บอทสู้ไปเงียบๆ
-                        pass
+                            overworld_start_time = 0.0
+                            notified_this_session = False
 
             if DEBUG_MODE and debug_frame is not None:
                 cv2.imshow(f"Visual Debug - {self.nick_name}", debug_frame)
@@ -468,23 +506,36 @@ def find_mumu_target(nick_name: str) -> Optional[Tuple[int, int, str]]:
 class ControlPanelApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Roblox Auto Macro Bot v9.1 (Menu UI Engine)")
-        self.root.geometry("680x600")
+        self.root.title("Roblox Auto Macro Bot v9.3 (Notification & Escape Toggles)")
+        self.root.geometry("800x650") # ขยายหน้าต่างให้กว้างขึ้นเพื่อรองรับ Checkbox
         
         self.lv_template = cv2.imread(TEMPLATE_LV_PATH, cv2.IMREAD_GRAYSCALE)
         self.battle_template = cv2.imread(TEMPLATE_BATTLE_PATH, cv2.IMREAD_GRAYSCALE)
         self.menu_template = cv2.imread(TEMPLATE_MENU_PATH, cv2.IMREAD_GRAYSCALE)
+        
         self.active_bots = {}
+        self.notify_vars = {}
+        self.escape_vars = {}
+        
+        self.master_notify = True
+        self.master_escape = True
 
         self._create_widgets()
         self.root.after(100, self._poll_logs)
 
     def _create_widgets(self):
+        # --- Master Control ---
         top_frame = ttk.LabelFrame(self.root, text=" Master Control ", padding=12)
         top_frame.pack(fill="x", padx=15, pady=10, side="top")
-        ttk.Button(top_frame, text="▶ START ALL SELECTED", command=self._start_all_selected).pack(side="left", padx=5)
-        ttk.Button(top_frame, text="🛑 STOP ALL RUNNING", command=self._stop_all_active).pack(side="left", padx=5)
+        ttk.Button(top_frame, text="▶ START ALL", command=self._start_all_selected).pack(side="left", padx=5)
+        ttk.Button(top_frame, text="🛑 STOP ALL", command=self._stop_all_active).pack(side="left", padx=5)
+        
+        ttk.Separator(top_frame, orient="vertical").pack(side="left", padx=10, fill="y")
+        
+        ttk.Button(top_frame, text="🔔 เปิด/ปิด แจ้งเตือน (All)", command=self._toggle_all_notify).pack(side="left", padx=5)
+        ttk.Button(top_frame, text="🏃 เปิด/ปิด กดหนี (All)", command=self._toggle_all_escape).pack(side="left", padx=5)
 
+        # --- Instance List ---
         list_frame = ttk.LabelFrame(self.root, text=" Emulator Instances ", padding=10)
         list_frame.pack(fill="both", expand=True, padx=15, pady=10)
 
@@ -493,21 +544,56 @@ class ControlPanelApp:
         for name in TARGET_MACHINES:
             row = ttk.Frame(list_frame, padding=4)
             row.pack(fill="x", pady=2)
+            
+            # 1. เช็คบ็อกซ์เลือกจอ (ใช้เปิดพร้อมกัน)
             v = tk.BooleanVar(value=True)
             self.check_vars[name] = v
             ttk.Checkbutton(row, variable=v).pack(side="left", padx=5)
-            ttk.Label(row, text=f"{name} : ", width=12).pack(side="left")
-            lbl_status = ttk.Label(row, text="Offline", width=28)
+            ttk.Label(row, text=f"{name} :", width=10).pack(side="left")
+            
+            # 2. ป้ายสถานะ
+            lbl_status = ttk.Label(row, text="Offline", width=22)
             lbl_status.pack(side="left", padx=10)
             self.status_labels[name] = lbl_status
-            btn_toggle = ttk.Button(row, text="START", width=10, command=lambda n=name: self._toggle_single_bot(n))
-            btn_toggle.pack(side="right", padx=5)
-            self.action_buttons[name] = btn_toggle
+            
+            # [📍 เพิ่ม Checkbox ฟังก์ชันใหม่รายจอ]
+            var_notify = tk.BooleanVar(value=True)
+            self.notify_vars[name] = var_notify
+            ttk.Checkbutton(row, text="🔔 แจ้งเตือน", variable=var_notify, command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
+
+            var_escape = tk.BooleanVar(value=True)
+            self.escape_vars[name] = var_escape
+            ttk.Checkbutton(row, text="🏃 กดหนี", variable=var_escape, command=lambda n=name: self._update_bot_flags(n)).pack(side="left", padx=10)
+            
+            # 3. ปุ่ม Start/Stop ควบคุมด้าย (Thread)
+            btn_start = ttk.Button(row, text="START", width=8, command=lambda n=name: self._toggle_single_bot(n))
+            btn_start.pack(side="right", padx=5)
+            self.action_buttons[name] = btn_start
 
         log_frame = ttk.LabelFrame(self.root, text=" Console Log ", padding=5)
         log_frame.pack(fill="x", padx=15, pady=10, side="bottom")
         self.txt_log = scrolledtext.ScrolledText(log_frame, height=10, bg="#1e1e1e", fg="#d4d4d4")
         self.txt_log.pack(fill="x", expand=True)
+
+    def _update_bot_flags(self, name):
+        """ อัปเดตการตั้งค่า แจ้งเตือน/กดหนี ส่งไปยังบอทที่กำลังทำงานอยู่แบบ Real-time """
+        if name in self.active_bots:
+            self.active_bots[name].enable_notification = self.notify_vars[name].get()
+            self.active_bots[name].enable_auto_escape = self.escape_vars[name].get()
+
+    def _toggle_all_notify(self):
+        """ สลับสถานะเปิด/ปิดแจ้งเตือนทุกจอ """
+        self.master_notify = not self.master_notify
+        for name in TARGET_MACHINES:
+            self.notify_vars[name].set(self.master_notify)
+            self._update_bot_flags(name)
+
+    def _toggle_all_escape(self):
+        """ สลับสถานะเปิด/ปิดการกดหนีทุกจอ """
+        self.master_escape = not self.master_escape
+        for name in TARGET_MACHINES:
+            self.escape_vars[name].set(self.master_escape)
+            self._update_bot_flags(name)
 
     def _toggle_single_bot(self, name: str):
         if name in self.active_bots:
@@ -520,7 +606,13 @@ class ControlPanelApp:
                 self.status_labels[name].configure(text="❌ หาหน้าต่างไม่เจอ")
                 return
             p_hwnd, i_hwnd, full_title = res
+            
             bot = MacroInstance(p_hwnd, i_hwnd, full_title, name, self.lv_template, self.battle_template, self.menu_template, lambda t: self.root.after(0, lambda: self.status_labels[name].configure(text=t)))
+            
+            # โหลดการตั้งค่าจาก UI ส่งให้บอทก่อนรัน
+            bot.enable_notification = self.notify_vars[name].get()
+            bot.enable_auto_escape = self.escape_vars[name].get()
+            
             self.active_bots[name] = bot
             threading.Thread(target=bot.run, daemon=True).start()
             self.action_buttons[name].configure(text="STOP")
