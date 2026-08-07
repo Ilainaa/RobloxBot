@@ -1,5 +1,5 @@
 """
-External Macro Bot v10.1 - Ultimate Edition (Two-Tier UI & Toggles)
+External Macro Bot v11 - Ultimate Edition (Two-Tier UI & Toggles)
 =========================================================================
 วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
 """
@@ -43,8 +43,8 @@ TEMPLATE_MENU_PATH = "templates/menu_ui_template.png"
 TEMPLATE_SHOP_PATH = "templates/shop_icon_template.png"  # [📍 ระบบ 2 ชั้น] รูปไอคอนร้านค้าเดี่ยวๆ
 
 BATTLE_MATCH_THRESHOLD = 0.80                
-MENU_MATCH_THRESHOLD = 0.40                  
-SHOP_MATCH_THRESHOLD = 0.75  # [📍 เพิ่ม] เกณฑ์ไอคอนร้านค้าต้องสูงกว่าปกติ เพราะรูปมันเล็ก หลอกตาง่าย
+MENU_MATCH_THRESHOLD = 0.20        # [📍 ลดลง] สำหรับระบบ Edge แผงเมนูใหญ่          
+SHOP_MATCH_THRESHOLD = 0.30        # [📍 เพิ่มตัวแปรใหม่] สำหรับไอคอนร้านค้า (เล็กกว่า ต้องใช้เกณฑ์สูงกว่านิดนึง)
          
 
 # --- ปรับขนาดกรอบสีฟ้า (Menu ROI) สำหรับสแกนเมนูขวาบน ---
@@ -78,18 +78,18 @@ ESCAPE_MIN_RED_PIXELS = 100
 
 ESCAPE_CLICK_DELAY = 0.25    
 
-POST_BATTLE_MOUSE_DRAG_DY = 40               
-TOP_UI_EXCLUDE_RATIO = 0.30 # เพื่อไม่ให้สแกน UI ด้านบน (เช่น ชื่อมอนสเตอร์, แถบ HP) และป้องกันการสแกนผิดพลาด                  
+POST_BATTLE_MOUSE_DRAG_DY = 60 #ความแรงก้มหน้า 60 เล็ก 30 ใหญ่       
+TOP_UI_EXCLUDE_RATIO = 0.25 # เพื่อไม่ให้สแกน UI ด้านบน (เช่น ชื่อมอนสเตอร์, แถบ HP) และป้องกันการสแกนผิดพลาด                  
 PET_UI_IGNORE_X = 150                        
 FRONT_CORRIDOR_HALF_W = 30 # [📍 ปรับแก้] ขยายความกว้างของกรอบสแกน
-FRONT_CORRIDOR_HALF_H = 100 # [📍 เพิ่มใหม่] กำหนดความสูงของกรอบสแกน (ทำให้เป็นสี่เหลี่ยม)
+FRONT_CORRIDOR_HALF_H = 100 # [📍 เพิ่มใหม่] กำหนดความสูงของกรอบสแกน (ทำให้เป็นสี่เหลี่ยม) - ปรับค่านี้เพื่อเปลี่ยนความสูง
 
 
 SUB_MATCH_THRESHOLD = 0.50  # [📍 ปรับเพิ่ม] บังคับว่าต้องเป็นอักษร Lv เท่านั้น
 SUB_CROP_PADDING = 6 # [📍 ปรับเพิ่ม] ระยะขอบของพื้นที่ตัดอักษร
 
 LOOP_DELAY = 0.1
-LOOK_AROUND_KEY_PULSE = 0.05
+LOOK_AROUND_KEY_PULSE = 0.08 # ปรับค่านี้เพื่อเปลี่ยนความเร็วในการหมุน (ค่ามาก = หมุนเร็วขึ้น)
 JUMP_INTERVAL_SECONDS = 4.0
 CHARGE_HOLD_SECONDS = 0.8  
 
@@ -210,7 +210,7 @@ class BackgroundInput:
 # ============================================================================
 
 def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, shop_template: np.ndarray, debug_frame=None) -> tuple:
-    """ [📍 อัปเกรด 2 ชั้น] สแกนหาแผงเมนูใหญ่ ถ้าไม่เจอจะตรวจด้วยไอคอนร้านค้าแทน """
+    """ [📍 อัปเกรดระบบ Edge Detection] ตรวจจับเมนูด้วยเส้นขอบ ตัดปัญหาพื้นหลังสว่าง/มืด """
     if menu_template is None: return False, 0.0
     h, w = frame_gray.shape[:2]
     
@@ -219,22 +219,28 @@ def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, shop_temp
     crop_gray = frame_gray[y0:y1, x0:x1]
     if crop_gray.size == 0: return False, 0.0
 
-    # [Layer 1] ตรวจจับแผงเมนูใหญ่
-    res_menu = cv2.matchTemplate(crop_gray, menu_template, cv2.TM_CCOEFF_NORMED)
+    # แปลงภาพหน้าจอและ Template ให้กลายเป็น "เส้นขอบ" (Canny Edges)
+    edges_crop = cv2.Canny(crop_gray, 50, 150)
+    edges_menu = cv2.Canny(menu_template, 50, 150)
+
+    # [Layer 1] ตรวจจับแผงเมนูใหญ่จากเส้นขอบ
+    res_menu = cv2.matchTemplate(edges_crop, edges_menu, cv2.TM_CCOEFF_NORMED)
     _, max_val_menu, _, max_loc_menu = cv2.minMaxLoc(res_menu)
     is_active = max_val_menu >= MENU_MATCH_THRESHOLD
     best_val = max_val_menu
-    active_type = "Menu"
+    active_type = "MenuEdge"
 
-    # [Layer 2] ถ้าแผงเมนูใหญ่หายไป ให้ควักไอคอนร้านค้ามาเช็คซ้ำ!
+    # [Layer 2] ถ้าแผงเมนูใหญ่หายไป ให้ควักไอคอนร้านค้ามาเช็คด้วยเส้นขอบซ้ำ!
     if not is_active and shop_template is not None:
-        res_shop = cv2.matchTemplate(crop_gray, shop_template, cv2.TM_CCOEFF_NORMED)
+        edges_shop = cv2.Canny(shop_template, 50, 150)
+        res_shop = cv2.matchTemplate(edges_crop, edges_shop, cv2.TM_CCOEFF_NORMED)
         _, max_val_shop, _, max_loc_shop = cv2.minMaxLoc(res_shop)
         
+        # ใช้ SHOP_MATCH_THRESHOLD ที่ตั้งไว้สำหรับไอคอนเล็ก
         if max_val_shop >= SHOP_MATCH_THRESHOLD:
             is_active = True
             best_val = max_val_shop
-            active_type = "ShopIcon"
+            active_type = "ShopEdge"
             max_loc_menu = max_loc_shop # ยืมพิกัดวาดกล่อง
             menu_template = shop_template
     
@@ -242,9 +248,9 @@ def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, shop_temp
         cv2.rectangle(debug_frame, (x0, y0), (x1, y1), (255, 100, 0), 1)
         if is_active:
             tx, ty = x0 + max_loc_menu[0], y0 + max_loc_menu[1]
-            box_color = (0, 255, 0) if active_type == "Menu" else (255, 255, 0)
+            box_color = (0, 255, 0) if active_type == "MenuEdge" else (255, 255, 0)
             cv2.rectangle(debug_frame, (tx, ty), (tx + menu_template.shape[1], ty + menu_template.shape[0]), box_color, 2)
-            cv2.putText(debug_frame, active_type, (tx, ty - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, box_color, 1)
+            cv2.putText(debug_frame, f"{active_type}:{best_val:.2f}", (tx, ty - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, box_color, 1)
 
     return is_active, best_val
 
