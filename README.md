@@ -1,94 +1,50 @@
-# External Macro Bot - Setup Guide
+# Roblox Auto Macro Bot
 
-## 1. Install dependencies (Windows only - this will not run on macOS/Linux)
+A Windows background macro bot for automating monster hunting and combat across multiple MuMu Player emulator instances. It uses OpenCV template matching for state detection and `PostMessage` window messaging so emulators can run overlapped without stealing keyboard or mouse focus.
 
-```
-pip install -r requirements.txt
-```
+## Key Features
 
-## 2. Rename your MuMu Player instances
+- **Multi-Instance GUI Control Panel**: Manage up to 6 MuMu Player windows (`Evomain`, `Evo1`–`Evo5`) from a Tkinter dashboard with individual or batch Start/Stop controls, live status labels, and an embedded log console.
+- **Background Capture & Input**: Captures window frames via `mss` and sends keyboard/mouse events directly to each emulator's window handle via `win32api.PostMessage`.
+- **Two-Tier Menu Detection**: Uses Canny edge detection and template matching (`menu_ui_template.png` and `shop_icon_template.png`) to switch between `OVERWORLD` and `BATTLE` states regardless of background brightness.
+- **Target Scanning & Locking**: Filters white text candidates in a front corridor ROI, ignores player/UI exclusion zones, and confirms `"Lv."` tags with scale-adaptive template matching (`lv_template.png`) before charging (`W`) or rotating the camera (`Right Arrow`).
+- **Auto-Escape & Camera Reset**: Detects the battle escape button using template matching (`battle_ui_template.png`) plus red-pixel HSV checks, clicks it automatically when enabled, and resets the camera angle after combat.
+- **Per-Instance Toggles & Alerts**: Toggle auto-escape and Windows pop-up notifications (`plyer`) per instance or globally; alerts trigger if an instance stays in overworld for over 15 seconds.
+- **Visual Debug Mode**: Launch with `--debug` to view live OpenCV overlays for ROIs, exclusion boxes, confidence scores, and state transitions.
 
-Each MuMu window's title must start with "Evo" (e.g. `Evo1`, `Evo2`, `Evo3`).
-This is usually set in MuMu Multi-Instance Manager under each instance's
-settings / display name.
+## Tech Stack
 
-## 3. Create the two template images
+- **Language**: Python 3 (Windows only)
+- **Computer Vision**: `opencv-python`, `numpy`
+- **Screen Capture**: `mss`
+- **Windows API / Input**: `pywin32` (`win32api`, `win32con`, `win32gui`)
+- **GUI**: `tkinter` (`ttk`, `scrolledtext`)
+- **Notifications (optional)**: `plyer`
 
-Create a `templates/` folder next to `macro_bot.py` and add:
+## Setup & Usage
 
-- **`templates/lv_template.png`**
-  A tight crop of just the "Lv." text (and ideally the number next to it,
-  e.g. "Lv.12") as it appears floating above a monster in the overworld.
-  Crop it as small and clean as possible - no background scenery, no UI
-  chrome - so matchTemplate has a stable, unique pattern to find.
+1. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+   Optional, for Windows desktop notifications:
+   ```bash
+   pip install plyer
+   ```
 
-- **`templates/battle_ui_template.png`**
-  A crop of a unique, static battle-screen element - the "AUTO" button icon
-  or the "TIME" badge are good choices since they don't move and don't
-  change appearance during combat. Avoid cropping anything that includes
-  animated numbers (the TIME *value* changes every frame; crop just the
-  badge/icon/border around it instead).
+2. Rename your MuMu Player instances to match `TARGET_MACHINES` in `macro_bot.py` (`Evomain`, `Evo1`–`Evo5`). Keep the emulator windows restored (do not minimize them, though overlapping is fine).
 
-Take these crops directly from a screenshot of your own game window at the
-resolution/scale you'll actually run the bot at - matchTemplate is sensitive
-to scale, so a template grabbed from a different zoom level or window size
-will not match reliably.
+3. Verify the template images in `templates/`:
+   - `templates/lv_template.png`
+   - `templates/battle_ui_template.png`
+   - `templates/menu_ui_template.png`
+   - `templates/shop_icon_template.png`
 
-## 4. Calibrate thresholds
-
-Start with the defaults (`LV_MATCH_THRESHOLD = 0.75`,
-`BATTLE_MATCH_THRESHOLD = 0.80`) and adjust:
-
-- Too many false positives (bot reacts when nothing is there) -> raise the threshold.
-- Bot fails to detect a real monster/battle screen -> lower the threshold.
-
-A quick way to tune this: temporarily add a `print(match.confidence)` call
-in `find_template` while pointing the bot at a known scenario, and watch
-what confidence values come back.
-
-## 5. Window arrangement - do NOT minimize
-
-Minimizing a MuMu window to the taskbar can suspend its internal rendering
-on some configurations, which breaks the `mss` screen capture for that
-instance entirely (even though `GetWindowRect` may still report valid
-coordinates). Instead:
-
-- Keep every instance restored (not minimized).
-- Overlap/stack the windows on top of each other on your desktop - this is
-  fine, since the bot captures by window handle, not by what's visually on
-  top of the screen.
-
-## 6. Run it
-
-```
-python macro_bot.py
-```
-
-Press `Ctrl+C` in the console to stop all instances cleanly (this also
-releases any keys that might otherwise be left in a "held down" state).
-
-## Known limitation: PostMessage and game input handling
-
-`win32api.PostMessage` delivers `WM_KEYDOWN`/`WM_KEYUP` messages to a
-window's message queue without touching the real keyboard, which is what
-makes this work entirely in the background. However, many modern game
-engines (this includes how Roblox's client typically reads input) poll
-input through DirectInput or RawInput rather than these classic window
-messages - in which case PostMessage keystrokes are delivered successfully
-to the window but never actually observed by the game logic.
-
-**Test on a single instance first.** If you run the bot and the character
-never moves despite the console logging "no monster found, rotating
-camera," this PostMessage/RawInput mismatch is almost certainly why, and
-no amount of threshold tuning will fix it - it would require a different
-input injection approach.
-
-## Safety reminder
-
-This script does not read process memory, inject DLLs/code, or modify any
-game files - it only looks at pixels (via screen capture + template
-matching) and sends simulated key messages to a window handle. That said,
-automating gameplay in a multiplayer title is still something most
-platforms' Terms of Service prohibit, independent of *how* the automation
-is implemented. Check the rules for whatever you're running this against
-before leaving it running unattended.
+4. Run the bot:
+   ```bash
+   python macro_bot.py
+   ```
+   Or run with the live visual debug window:
+   ```bash
+   python macro_bot.py --debug
+   ```

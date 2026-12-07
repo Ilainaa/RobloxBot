@@ -1,7 +1,5 @@
 """
-External Macro Bot v11 - Ultimate Edition (Two-Tier UI & Toggles)
-=========================================================================
-วิธีเปิดโหมดภาพดีบัคสดเพื่อเช็คกล่องใหม่: python macro_bot.py --debug
+External Macro Bot (run with --debug for visual overlay)
 """
 
 import sys  
@@ -22,7 +20,6 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter import scrolledtext
 
-# --- นำเข้าโมดูลสำหรับแจ้งเตือน Windows ---
 try:
     from plyer import notification
     PLYER_AVAILABLE = True
@@ -30,32 +27,25 @@ except ImportError:
     PLYER_AVAILABLE = False
     print("⚠ ไม่พบ 'plyer' (ไม่สามารถส่งแจ้งเตือนแบบ Pop-up ได้) กรุณาพิมพ์: pip install plyer")
 
-# ============================================================================
-# CONFIGURATION & ARGUMENT DETECTION
-# ============================================================================
-
 DEBUG_MODE = "--debug" in sys.argv
 
 WINDOW_TITLE_PREFIX = "Evo"
 TEMPLATE_LV_PATH = "templates/lv_template.png"
 TEMPLATE_BATTLE_PATH = "templates/battle_ui_template.png" 
 TEMPLATE_MENU_PATH = "templates/menu_ui_template.png"     
-TEMPLATE_SHOP_PATH = "templates/shop_icon_template.png"  # [📍 ระบบ 2 ชั้น] รูปไอคอนร้านค้าเดี่ยวๆ
+TEMPLATE_SHOP_PATH = "templates/shop_icon_template.png"
 
-BATTLE_MATCH_THRESHOLD = 0.80                
-MENU_MATCH_THRESHOLD = 0.20        # [📍 ลดลง] สำหรับระบบ Edge แผงเมนูใหญ่          
-SHOP_MATCH_THRESHOLD = 0.30        # [📍 เพิ่มตัวแปรใหม่] สำหรับไอคอนร้านค้า (เล็กกว่า ต้องใช้เกณฑ์สูงกว่านิดนึง)
-         
+BATTLE_MATCH_THRESHOLD = 0.80
+MENU_MATCH_THRESHOLD = 0.20
+SHOP_MATCH_THRESHOLD = 0.30
 
-# --- ปรับขนาดกรอบสีฟ้า (Menu ROI) สำหรับสแกนเมนูขวาบน ---
-MENU_ROI_X_START = 0.70  
-MENU_ROI_X_END = 0.99     
-MENU_ROI_Y_START = 0.17   
-MENU_ROI_Y_END = 0.40    
+MENU_ROI_X_START = 0.70
+MENU_ROI_X_END = 0.99
+MENU_ROI_Y_START = 0.17
+MENU_ROI_Y_END = 0.40
 
-# --- Stage A: ระบบคัดกรองกล่องข้อความสีขาว (หามอนสเตอร์) ---
-WHITE_LOWER = np.array([210, 210, 210])      # [📍 ปรับเพิ่ม] บีบช่วงสีขาวให้จับเฉพาะสีขาวสว่างจริงๆ
-WHITE_UPPER = np.array([255, 255, 255])      
+WHITE_LOWER = np.array([210, 210, 210])
+WHITE_UPPER = np.array([255, 255, 255])
 
 MERGE_KERNEL_SIZE = (9, 3)    
 MERGE_ITERATIONS = 2
@@ -68,8 +58,7 @@ PLAYER_BOX_W = 55
 PLAYER_BOX_H = 80                           
 PLAYER_BOX_Y_OFFSET = 30             
 
-# --- ระบบจำกัดขอบเขตสแกนปุ่มหนีด้านล่าง ---
-ESCAPE_ROI_X = 585                           
+ESCAPE_ROI_X = 585
 ESCAPE_ROI_Y = 400                           
 ESCAPE_ROI_W = 40                            
 ESCAPE_ROI_H = 40                            
@@ -78,15 +67,14 @@ ESCAPE_MIN_RED_PIXELS = 100
 
 ESCAPE_CLICK_DELAY = 0.25    
 
-POST_BATTLE_MOUSE_DRAG_DY = 60 #ความแรงก้มหน้า 60 เล็ก 30 ใหญ่       
-TOP_UI_EXCLUDE_RATIO = 0.25 # เพื่อไม่ให้สแกน UI ด้านบน (เช่น ชื่อมอนสเตอร์, แถบ HP) และป้องกันการสแกนผิดพลาด                  
-PET_UI_IGNORE_X = 150                        
-FRONT_CORRIDOR_HALF_W = 30 # [📍 ปรับแก้] ขยายความกว้างของกรอบสแกน
-FRONT_CORRIDOR_HALF_H = 100 # [📍 เพิ่มใหม่] กำหนดความสูงของกรอบสแกน (ทำให้เป็นสี่เหลี่ยม) - ปรับค่านี้เพื่อเปลี่ยนความสูง
+POST_BATTLE_MOUSE_DRAG_DY = 60 # ความแรงก้มหน้า 60 เล็ก 30 ใหญ่
+TOP_UI_EXCLUDE_RATIO = 0.25
+PET_UI_IGNORE_X = 150
+FRONT_CORRIDOR_HALF_W = 30
+FRONT_CORRIDOR_HALF_H = 100
 
-
-SUB_MATCH_THRESHOLD = 0.50  # [📍 ปรับเพิ่ม] บังคับว่าต้องเป็นอักษร Lv เท่านั้น
-SUB_CROP_PADDING = 6 # [📍 ปรับเพิ่ม] ระยะขอบของพื้นที่ตัดอักษร
+SUB_MATCH_THRESHOLD = 0.50
+SUB_CROP_PADDING = 6
 
 LOOP_DELAY = 0.1
 LOOK_AROUND_KEY_PULSE = 0.08 # ปรับค่านี้เพื่อเปลี่ยนความเร็วในการหมุน (ค่ามาก = หมุนเร็วขึ้น)
@@ -106,10 +94,6 @@ def log_to_panel(msg: str):
     gui_log_queue.put(msg)
     print(msg)
 
-# ============================================================================
-# HELPER FUNCTIONS
-# ============================================================================
-
 def get_evo_index(name: str) -> int:
     name_lower = name.lower()
     if name_lower == "evomain": return 0
@@ -119,7 +103,6 @@ def get_evo_index(name: str) -> int:
     return -1
 
 def send_windows_notification(title: str, message: str):
-    """ ส่งแจ้งเตือนไปยัง Windows """
     if PLYER_AVAILABLE:
         threading.Thread(target=lambda: notification.notify(
             title=title,
@@ -129,10 +112,6 @@ def send_windows_notification(title: str, message: str):
         ), daemon=True).start()
     else:
         log_to_panel(f"🔔 [Plyer ไม่ได้ติดตั้ง] {title} - {message}")
-
-# ============================================================================
-# DATA TYPES & BACKGROUND INPUT
-# ============================================================================
 
 @dataclass
 class MatchResult:
@@ -205,12 +184,7 @@ class BackgroundInput:
         self.key_up(VK_SPACE)
         self.key_up(VK_CTRL)
 
-# ============================================================================
-# COMPUTER VISION HELPERS
-# ============================================================================
-
 def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, shop_template: np.ndarray, debug_frame=None) -> tuple:
-    """ [📍 อัปเกรดระบบ Edge Detection] ตรวจจับเมนูด้วยเส้นขอบ ตัดปัญหาพื้นหลังสว่าง/มืด """
     if menu_template is None: return False, 0.0
     h, w = frame_gray.shape[:2]
     
@@ -219,29 +193,25 @@ def is_menu_visible(frame_gray: np.ndarray, menu_template: np.ndarray, shop_temp
     crop_gray = frame_gray[y0:y1, x0:x1]
     if crop_gray.size == 0: return False, 0.0
 
-    # แปลงภาพหน้าจอและ Template ให้กลายเป็น "เส้นขอบ" (Canny Edges)
     edges_crop = cv2.Canny(crop_gray, 50, 150)
     edges_menu = cv2.Canny(menu_template, 50, 150)
 
-    # [Layer 1] ตรวจจับแผงเมนูใหญ่จากเส้นขอบ
     res_menu = cv2.matchTemplate(edges_crop, edges_menu, cv2.TM_CCOEFF_NORMED)
     _, max_val_menu, _, max_loc_menu = cv2.minMaxLoc(res_menu)
     is_active = max_val_menu >= MENU_MATCH_THRESHOLD
     best_val = max_val_menu
     active_type = "MenuEdge"
 
-    # [Layer 2] ถ้าแผงเมนูใหญ่หายไป ให้ควักไอคอนร้านค้ามาเช็คด้วยเส้นขอบซ้ำ!
     if not is_active and shop_template is not None:
         edges_shop = cv2.Canny(shop_template, 50, 150)
         res_shop = cv2.matchTemplate(edges_crop, edges_shop, cv2.TM_CCOEFF_NORMED)
         _, max_val_shop, _, max_loc_shop = cv2.minMaxLoc(res_shop)
         
-        # ใช้ SHOP_MATCH_THRESHOLD ที่ตั้งไว้สำหรับไอคอนเล็ก
         if max_val_shop >= SHOP_MATCH_THRESHOLD:
             is_active = True
             best_val = max_val_shop
             active_type = "ShopEdge"
-            max_loc_menu = max_loc_shop # ยืมพิกัดวาดกล่อง
+            max_loc_menu = max_loc_shop
             menu_template = shop_template
     
     if debug_frame is not None:
@@ -301,7 +271,6 @@ def is_in_exclusion_zone(box: Tuple[int, int, int, int], frame_width: int, frame
     cx, cy = x + w // 2, y + h // 2
     scx, scy = frame_width // 2, frame_height // 2
 
-    # [📍 ปรับแก้] ตรวจสอบทั้งแนวกว้างและแนวสูง เพื่อสร้างกรอบสี่เหลี่ยม
     if not (scx - FRONT_CORRIDOR_HALF_W <= cx <= scx + FRONT_CORRIDOR_HALF_W and
             scy - FRONT_CORRIDOR_HALF_H <= cy <= scy + FRONT_CORRIDOR_HALF_H):
         return "OUTSIDE_CORRIDOR"
@@ -337,7 +306,6 @@ def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_templat
     adjusted_center_y = screen_center_y + PLAYER_BOX_Y_OFFSET
 
     if debug_frame is not None:
-        # [📍 ปรับแก้] วาดกรอบสี่เหลี่ยมสีฟ้าสำหรับ Debug Mode
         scan_x0, scan_y0 = screen_center_x - FRONT_CORRIDOR_HALF_W, screen_center_y - FRONT_CORRIDOR_HALF_H
         scan_x1, scan_y1 = screen_center_x + FRONT_CORRIDOR_HALF_W, screen_center_y + FRONT_CORRIDOR_HALF_H
         cv2.rectangle(debug_frame, (scan_x0, scan_y0), (scan_x1, scan_y1), (255, 255, 0), 1)
@@ -368,10 +336,6 @@ def find_locked_target(frame_bgr: np.ndarray, frame_gray: np.ndarray, lv_templat
 
     return best_match
 
-# ============================================================================
-# MACRO THREAD INSTANCE
-# ============================================================================
-
 class MacroInstance:
     STATE_OVERWORLD = "OVERWORLD"
     STATE_BATTLE = "BATTLE"
@@ -382,7 +346,7 @@ class MacroInstance:
         self.lv_template = lv_template
         self.battle_template = battle_template
         self.menu_template = menu_template
-        self.shop_template = shop_template # [📍 รับ Template ร้านค้า]
+        self.shop_template = shop_template
         self.update_status_cb = update_status_cb
         self.input = BackgroundInput(self.input_hwnd)
         self.state = self.STATE_OVERWORLD
@@ -423,19 +387,13 @@ class MacroInstance:
             debug_frame = frame_bgr.copy() if DEBUG_MODE else None
             frame_gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
             
-            # [📍 ตรวจสอบเมนู 2 ชั้น]
             menu_active, menu_cf = is_menu_visible(frame_gray, self.menu_template, self.shop_template, debug_frame=debug_frame)
 
             if debug_frame is not None:
                 cv2.putText(debug_frame, f"MenuUI cf:{menu_cf:.2f} Active:{menu_active}", (15, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 0), 1)
                 cv2.putText(debug_frame, f"STATE: {self.state}", (15, 65), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
 
-            # ====================================================
-            # 🌲 STATE: OVERWORLD (โหมดหา Monster)
-            # ====================================================
             if self.state == self.STATE_OVERWORLD:
-                
-                # [📍 ระบบจับเวลาแจ้งเตือน]
                 if overworld_start_time == 0.0:
                     overworld_start_time = time.time()
                 elif time.time() - overworld_start_time > 15.0 and self.enable_notification and not notified_this_session:
@@ -463,9 +421,6 @@ class MacroInstance:
                 else:
                     self.input.tap_key(VK_RIGHT_ARROW, hold_seconds=LOOK_AROUND_KEY_PULSE)
 
-            # ====================================================
-            # ⚔️ STATE: BATTLE (โหมดต่อสู้ / กดปุ่มหนี)
-            # ====================================================
             elif self.state == self.STATE_BATTLE:
                 self.update_status_cb("⚔️ โหมดต่อสู้")
                 
@@ -515,10 +470,6 @@ class MacroInstance:
             except Exception: pass
         self.update_status_cb("🛑 หยุดทำงาน")
 
-# ============================================================================
-# WINDOW DISCOVERY & GUI ORCHESTRATION
-# ============================================================================
-
 def find_mumu_target(nick_name: str) -> Optional[Tuple[int, int, str]]:
     found_windows = []
     win32gui.EnumWindows(lambda h, _: found_windows.append((h, win32gui.GetWindowText(h))) if win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h).startswith(nick_name) else True, None)
@@ -537,7 +488,6 @@ def find_mumu_target(nick_name: str) -> Optional[Tuple[int, int, str]]:
     return parent_hwnd, input_hwnd, full_title
 
 class ControlPanelApp:
-    # --- 🌸 พาเลตสีธีมชมพูพาสเทล ---
     COLOR_BG = "#fff0f5"          
     COLOR_PANEL = "#ffe4ec"       
     COLOR_ACCENT = "#ff8fab"      
@@ -559,7 +509,7 @@ class ControlPanelApp:
         self.lv_template = cv2.imread(TEMPLATE_LV_PATH, cv2.IMREAD_GRAYSCALE)
         self.battle_template = cv2.imread(TEMPLATE_BATTLE_PATH, cv2.IMREAD_GRAYSCALE)
         self.menu_template = cv2.imread(TEMPLATE_MENU_PATH, cv2.IMREAD_GRAYSCALE)
-        self.shop_template = cv2.imread(TEMPLATE_SHOP_PATH, cv2.IMREAD_GRAYSCALE) # [📍 โหลด Template ร้านค้า]
+        self.shop_template = cv2.imread(TEMPLATE_SHOP_PATH, cv2.IMREAD_GRAYSCALE)
         
         self.active_bots = {}
         self.notify_vars = {}
@@ -695,7 +645,6 @@ class ControlPanelApp:
                 return
             p_hwnd, i_hwnd, full_title = res
             
-            # [📍 ส่ง shop_template เข้าไปให้ MacroInstance]
             bot = MacroInstance(p_hwnd, i_hwnd, full_title, name, self.lv_template, self.battle_template, self.menu_template, self.shop_template, lambda t: self.root.after(0, lambda: self.status_labels[name].configure(text=t)))
             
             bot.enable_notification = self.notify_vars[name].get()
